@@ -1,19 +1,18 @@
-import asyncio
 import logging
-from typing import Awaitable, Callable
-
-import pyautogui
+from typing import Awaitable, Callable, Optional
 
 from gesture.emitter.base import AbstractEmitter
+from gesture.emitter.keysend import AbstractKeySender, select_key_sender
 
 logger = logging.getLogger(__name__)
 
 
 class LocalEmitter(AbstractEmitter):
-    """Sends OS-level keystrokes via pyautogui, off the event loop thread."""
+    """Sends OS-level keystrokes via an auto-detected AbstractKeySender backend."""
 
-    def __init__(self, dry_run: bool = False):
+    def __init__(self, dry_run: bool = False, key_sender: Optional[AbstractKeySender] = None):
         self._dry_run = dry_run
+        self._key_sender = key_sender if key_sender is not None else select_key_sender()
 
     async def connect(self) -> None:
         return None
@@ -30,11 +29,7 @@ class LocalEmitter(AbstractEmitter):
         if self._dry_run:
             logger.info("dry-run: would press %s", "+".join(keys))
             return
-        loop = asyncio.get_running_loop()
         try:
-            if len(keys) == 1:
-                await loop.run_in_executor(None, pyautogui.press, keys[0])
-            else:
-                await loop.run_in_executor(None, pyautogui.hotkey, *keys)
+            await self._key_sender.press(*keys)
         except Exception:
             logger.exception("keystroke failed: %s", "+".join(keys))
