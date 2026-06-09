@@ -1,35 +1,45 @@
 """UNO-based emitter for LibreOffice Impress — direct programmatic control.
 
-Connects to a running LibreOffice instance via socket (no keystrokes, no
-window-focus dependency, no X11/Wayland concerns). LibreOffice must be started
-with the UNO socket listener enabled:
+Connects to a running LibreOffice instance via socket. LibreOffice must be
+started with the UNO socket listener:
 
     soffice --impress myfile.pptx \
         --accept="socket,host=localhost,port=2002;urp;StarOffice.ServiceManager"
 
-Navigation uses XSlideShowController when a presentation is running (dispatching
-.uno: commands to the doc frame doesn't work reliably during live slideshow —
-the controller switches to the show controller). Falls back to .uno: dispatch
-in edit mode.
+Edit-mode navigation uses setCurrentPage (UNO DrawPages API).
+
+Fullscreen/slideshow navigation: the running show's internal controller is not
+accessible via remote UNO socket when the show was started externally (F5).
+setCurrentPage only updates the hidden edit view — the show ignores it.
+Solution: track show state ourselves (_show_active) and inject arrow keys via
+the OS key-sender when the show is running, same as LocalEmitter does.
 """
 
 import asyncio
 import logging
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Optional
 
 from gesture.emitter.base import AbstractEmitter
+from gesture.emitter.keysend import AbstractKeySender, select_key_sender
 
 logger = logging.getLogger(__name__)
 
 
 class UNOEmitter(AbstractEmitter):
-    """Controls LibreOffice Impress directly via the UNO API over a socket."""
+    """Controls LibreOffice Impress via UNO (edit mode) + key injection (slideshow)."""
 
-    def __init__(self, host: str = "localhost", port: int = 2002):
+    def __init__(
+        self,
+        host: str = "localhost",
+        port: int = 2002,
+        key_sender: Optional[AbstractKeySender] = None,
+    ):
         self._host = host
         self._port = port
         self._ctx = None
         self._desktop = None
+        self._key_sender = key_sender if key_sender is not None else select_key_sender()
+        self._show_active = False  # tracked by toggle_slideshow
 
     async def connect(self) -> None:
         loop = asyncio.get_running_loop()
@@ -73,27 +83,18 @@ class UNOEmitter(AbstractEmitter):
             raise RuntimeError("No active LibreOffice document")
         return doc
 
-    def _navigate(self, doc, delta: int) -> None:
-        """Advance or rewind by `delta` slides using the controller's DrawPage index."""
+    def _navigate_edit(self, doc, delta: int) -> None:
         ctrl = doc.getCurrentController()
         pages = doc.DrawPages
         count = pages.Count
         try:
             current = ctrl.getCurrentPage()
-            # find index of current page
             idx = next(i for i in range(count) if pages.getByIndex(i) == current)
         except Exception:
             idx = 0
         new_idx = max(0, min(count - 1, idx + delta))
         if new_idx != idx:
             ctrl.setCurrentPage(pages.getByIndex(new_idx))
-
-    def _do_dispatch(self, command: str) -> None:
-        doc = self._get_doc()
-        frame = doc.getCurrentController().getFrame()
-        dispatcher = self._ctx.ServiceManager.createInstanceWithContext(
-            "com.sun.star.frame.DispatchHelper", self._ctx)
-        dispatcher.executeDispatch(frame, command, "", 0, ())
 
     async def _run(self, fn) -> None:
         loop = asyncio.get_running_loop()
@@ -103,31 +104,21 @@ class UNOEmitter(AbstractEmitter):
             logger.exception("UNO call failed")
 
     async def next_slide(self) -> None:
-        await self._run(lambda: self._navigate(self._get_doc(), +1))
+        if self._show_active:
+            await self._key_sender.press("right")
+        else:
+            await self._run(lambda: self._navigate_edit(self._get_doc(), +1))
 
     async def prev_slide(self) -> None:
-        await self._run(lambda: self._navigate(self._get_doc(), -1))
-
-    async def jump_first(self) -> None:
-        def _do():
-            doc = self._get_doc()
-            doc.getCurrentController().setCurrentPage(doc.DrawPages.getByIndex(0))
-        await self._run(_do)
-
-    async def jump_last(self) -> None:
-        def _do():
-            doc = self._get_doc()
-            pages = doc.DrawPages
-            doc.getCurrentController().setCurrentPage(pages.getByIndex(pages.Count - 1))
-        await self._run(_do)
+        if self._show_active:
+            await self._key_sender.press("left")
+        else:
+            await self._run(lambda: self._navigate_edit(self._get_doc(), -1))
 
     async def toggle_slideshow(self) -> None:
-        """Start slideshow if not running; stop it if running."""
-        def _do():
-            doc = self._get_doc()
-            pres = doc.getPresentation()
-            if pres.isRunning():
-                pres.end()
-            else:
-                pres.start()
-        await self._run(_do)
+        if self._show_active:
+            await self._run(lambda: self._get_doc().getPresentation().end())
+            self._show_active = False
+        else:
+            await self._run(lambda: self._get_doc().getPresentation().start())
+            self._show_active = True
