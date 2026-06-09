@@ -73,23 +73,20 @@ class UNOEmitter(AbstractEmitter):
             raise RuntimeError("No active LibreOffice document")
         return doc
 
-    def _is_show_running(self, doc) -> bool:
-        try:
-            return doc.getPresentation().isRunning()
-        except Exception:
-            return False
-
-    def _get_show_ctrl(self, doc):
-        """Return the XSlideShowController for a running presentation, or None."""
-        import uno
+    def _navigate(self, doc, delta: int) -> None:
+        """Advance or rewind by `delta` slides using the controller's DrawPage index."""
         ctrl = doc.getCurrentController()
+        pages = doc.DrawPages
+        count = pages.Count
         try:
-            show_ctrl = ctrl.queryInterface(
-                uno.getTypeByName("com.sun.star.presentation.XSlideShowController")
-            )
-            return show_ctrl
+            current = ctrl.getCurrentPage()
+            # find index of current page
+            idx = next(i for i in range(count) if pages.getByIndex(i) == current)
         except Exception:
-            return None
+            idx = 0
+        new_idx = max(0, min(count - 1, idx + delta))
+        if new_idx != idx:
+            ctrl.setCurrentPage(pages.getByIndex(new_idx))
 
     def _do_dispatch(self, command: str) -> None:
         doc = self._get_doc()
@@ -106,43 +103,22 @@ class UNOEmitter(AbstractEmitter):
             logger.exception("UNO call failed")
 
     async def next_slide(self) -> None:
-        def _do():
-            doc = self._get_doc()
-            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
-            if show_ctrl is not None:
-                show_ctrl.gotoNextSlide()
-            else:
-                self._do_dispatch(".uno:NextPage")
-        await self._run(_do)
+        await self._run(lambda: self._navigate(self._get_doc(), +1))
 
     async def prev_slide(self) -> None:
-        def _do():
-            doc = self._get_doc()
-            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
-            if show_ctrl is not None:
-                show_ctrl.gotoPreviousSlide()
-            else:
-                self._do_dispatch(".uno:PreviousPage")
-        await self._run(_do)
+        await self._run(lambda: self._navigate(self._get_doc(), -1))
 
     async def jump_first(self) -> None:
         def _do():
             doc = self._get_doc()
-            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
-            if show_ctrl is not None:
-                show_ctrl.gotoFirstSlide()
-            else:
-                self._do_dispatch(".uno:FirstPage")
+            doc.getCurrentController().setCurrentPage(doc.DrawPages.getByIndex(0))
         await self._run(_do)
 
     async def jump_last(self) -> None:
         def _do():
             doc = self._get_doc()
-            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
-            if show_ctrl is not None:
-                show_ctrl.gotoLastSlide()
-            else:
-                self._do_dispatch(".uno:LastPage")
+            pages = doc.DrawPages
+            doc.getCurrentController().setCurrentPage(pages.getByIndex(pages.Count - 1))
         await self._run(_do)
 
     async def toggle_slideshow(self) -> None:
