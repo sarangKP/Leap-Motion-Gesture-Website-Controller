@@ -79,6 +79,18 @@ class UNOEmitter(AbstractEmitter):
         except Exception:
             return False
 
+    def _get_show_ctrl(self, doc):
+        """Return the XSlideShowController for a running presentation, or None."""
+        import uno
+        ctrl = doc.getCurrentController()
+        try:
+            show_ctrl = ctrl.queryInterface(
+                uno.getTypeByName("com.sun.star.presentation.XSlideShowController")
+            )
+            return show_ctrl
+        except Exception:
+            return None
+
     def _do_dispatch(self, command: str) -> None:
         doc = self._get_doc()
         frame = doc.getCurrentController().getFrame()
@@ -96,8 +108,9 @@ class UNOEmitter(AbstractEmitter):
     async def next_slide(self) -> None:
         def _do():
             doc = self._get_doc()
-            if self._is_show_running(doc):
-                doc.getCurrentController().gotoNextSlide()
+            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
+            if show_ctrl is not None:
+                show_ctrl.gotoNextSlide()
             else:
                 self._do_dispatch(".uno:NextPage")
         await self._run(_do)
@@ -105,8 +118,9 @@ class UNOEmitter(AbstractEmitter):
     async def prev_slide(self) -> None:
         def _do():
             doc = self._get_doc()
-            if self._is_show_running(doc):
-                doc.getCurrentController().gotoPreviousSlide()
+            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
+            if show_ctrl is not None:
+                show_ctrl.gotoPreviousSlide()
             else:
                 self._do_dispatch(".uno:PreviousPage")
         await self._run(_do)
@@ -114,8 +128,9 @@ class UNOEmitter(AbstractEmitter):
     async def jump_first(self) -> None:
         def _do():
             doc = self._get_doc()
-            if self._is_show_running(doc):
-                doc.getCurrentController().gotoFirstSlide()
+            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
+            if show_ctrl is not None:
+                show_ctrl.gotoFirstSlide()
             else:
                 self._do_dispatch(".uno:FirstPage")
         await self._run(_do)
@@ -123,8 +138,9 @@ class UNOEmitter(AbstractEmitter):
     async def jump_last(self) -> None:
         def _do():
             doc = self._get_doc()
-            if self._is_show_running(doc):
-                doc.getCurrentController().gotoLastSlide()
+            show_ctrl = self._get_show_ctrl(doc) if self._is_show_running(doc) else None
+            if show_ctrl is not None:
+                show_ctrl.gotoLastSlide()
             else:
                 self._do_dispatch(".uno:LastPage")
         await self._run(_do)
