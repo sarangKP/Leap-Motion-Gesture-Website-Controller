@@ -5,14 +5,21 @@ Import `lib` plus whichever structs/constants you need.
 """
 
 import ctypes
+import sys
 
-_LIB_PATH = "/usr/lib/x86_64-linux-gnu/libLeapC.so"
+if sys.platform == "win32":
+    _LIB_PATH = r"C:\Program Files\Ultraleap\LeapSDK\lib\x64\LeapC.dll"
+elif sys.platform == "darwin":
+    _LIB_PATH = "/Applications/Ultraleap Hand Tracking.app/Contents/LeapSDK/lib/libLeapC.dylib"
+else:
+    _LIB_PATH = "/usr/lib/x86_64-linux-gnu/libLeapC.so"
+
 try:
     lib = ctypes.CDLL(_LIB_PATH)
 except OSError as _e:
     raise RuntimeError(
         f"Ultraleap driver not installed — {_LIB_PATH} not found.\n"
-        "Install ultraleap-hand-tracking-service (see README Quick Start)."
+        "Install Ultraleap Gemini: Steam (Windows) or archive.org/details/Leapmotion-drivers"
     ) from _e
 
 # ── Structs ──────────────────────────────────────────────────────────────────

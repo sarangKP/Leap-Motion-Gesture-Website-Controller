@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 class UNOEmitter(AbstractEmitter):
-    """Controls LibreOffice Impress via UNO (edit mode) + key injection (slideshow)."""
+    """Controls LibreOffice Impress via UNO (edit mode) + XSlideShowController (slideshow)."""
 
     def __init__(
         self,
@@ -40,6 +40,7 @@ class UNOEmitter(AbstractEmitter):
         self._desktop = None
         self._key_sender = key_sender if key_sender is not None else select_key_sender()
         self._show_active = False  # tracked by toggle_slideshow
+        self._show_ctrl = None    # XSlideShowController, acquired after pres.start()
 
     async def connect(self) -> None:
         loop = asyncio.get_running_loop()
@@ -103,15 +104,33 @@ class UNOEmitter(AbstractEmitter):
         except Exception:
             logger.exception("UNO call failed")
 
+    def _acquire_show_ctrl(self) -> None:
+        """Get XSlideShowController from the presentation object (not the draw controller)."""
+        try:
+            ctrl = self._get_doc().getPresentation().getController()
+            if ctrl is None:
+                raise RuntimeError("getController() returned None")
+            self._show_ctrl = ctrl
+            logger.info("XSlideShowController acquired")
+        except Exception:
+            logger.warning("XSlideShowController unavailable; slideshow navigation will use key injection")
+            self._show_ctrl = None
+
     async def next_slide(self) -> None:
         if self._show_active:
-            await self._key_sender.press("right")
+            if self._show_ctrl is not None:
+                await self._run(self._show_ctrl.gotoNextSlide)
+            else:
+                await self._key_sender.press("right")
         else:
             await self._run(lambda: self._navigate_edit(self._get_doc(), +1))
 
     async def prev_slide(self) -> None:
         if self._show_active:
-            await self._key_sender.press("left")
+            if self._show_ctrl is not None:
+                await self._run(self._show_ctrl.gotoPreviousSlide)
+            else:
+                await self._key_sender.press("left")
         else:
             await self._run(lambda: self._navigate_edit(self._get_doc(), -1))
 
@@ -119,6 +138,10 @@ class UNOEmitter(AbstractEmitter):
         if self._show_active:
             await self._run(lambda: self._get_doc().getPresentation().end())
             self._show_active = False
+            self._show_ctrl = None
         else:
             await self._run(lambda: self._get_doc().getPresentation().start())
+            # LO needs ~0.5 s to open the presentation window before the controller is accessible
+            await asyncio.sleep(0.5)
+            await self._run(self._acquire_show_ctrl)
             self._show_active = True

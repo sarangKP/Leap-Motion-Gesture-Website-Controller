@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Leap Gesture Controller",
+  "version": "1.0",
+  "description": "Connects to the local Leap gesture controller and navigates online presentations via hand gestures.",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.canva.com/*",
+        "*://docs.google.com/presentation/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "ws://localhost:8765/*"
+  ]
+}

@@ -27,7 +27,12 @@ def _build_loop(args: argparse.Namespace) -> GestureLoop:
     if args.uno:
         from gesture.emitter.uno_emitter import UNOEmitter
         from gesture.gestures.uno_gestures import build_uno_registry
-        emitter = UNOEmitter(host=UNO_HOST, port=UNO_PORT)
+        if args.xlib:
+            from gesture.emitter.keysend import PyAutoGuiKeySender
+            key_sender = PyAutoGuiKeySender()
+        else:
+            key_sender = None
+        emitter = UNOEmitter(host=UNO_HOST, port=UNO_PORT, key_sender=key_sender)
         registry = build_uno_registry(emitter)
     else:
         from gesture.emitter.local import LocalEmitter
