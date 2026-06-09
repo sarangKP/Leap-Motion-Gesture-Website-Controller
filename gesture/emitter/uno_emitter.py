@@ -7,11 +7,10 @@ with the UNO socket listener enabled:
     soffice --impress myfile.pptx \
         --accept="socket,host=localhost,port=2002;urp;StarOffice.ServiceManager"
 
-Or use the helper command added to gesture_main.py:
-    uv run python3 gesture_main.py --uno-launch myfile.pptx
-
-Navigation uses UNO dispatch commands which work in both edit view and live
-slideshow (F5) mode — equivalent to clicking toolbar buttons or menu items.
+Navigation uses XSlideShowController when a presentation is running (dispatching
+.uno: commands to the doc frame doesn't work reliably during live slideshow —
+the controller switches to the show controller). Falls back to .uno: dispatch
+in edit mode.
 """
 
 import asyncio
@@ -21,14 +20,6 @@ from typing import Awaitable, Callable
 from gesture.emitter.base import AbstractEmitter
 
 logger = logging.getLogger(__name__)
-
-# UNO dispatch commands for Impress navigation
-_CMD_NEXT      = ".uno:NextPage"
-_CMD_PREV      = ".uno:PreviousPage"
-_CMD_FIRST     = ".uno:FirstPage"
-_CMD_LAST      = ".uno:LastPage"
-_CMD_SLIDESHOW = ".uno:Presentation"  # start slideshow (F5)
-_CMD_STOP      = ".uno:PresentationEnd"
 
 
 class UNOEmitter(AbstractEmitter):
@@ -76,36 +67,75 @@ class UNOEmitter(AbstractEmitter):
         logger.info("gesture fired: %s", gesture_name)
         await action_fn()
 
-    async def _dispatch(self, command: str) -> None:
-        loop = asyncio.get_running_loop()
+    def _get_doc(self):
+        doc = self._desktop.getCurrentComponent()
+        if doc is None:
+            raise RuntimeError("No active LibreOffice document")
+        return doc
+
+    def _is_show_running(self, doc) -> bool:
         try:
-            await loop.run_in_executor(None, self._do_dispatch, command)
+            return doc.getPresentation().isRunning()
         except Exception:
-            logger.exception("UNO dispatch failed: %s", command)
+            return False
 
     def _do_dispatch(self, command: str) -> None:
-        component = self._desktop.getCurrentComponent()
-        if component is None:
-            raise RuntimeError("No active LibreOffice document")
-        frame = component.getCurrentController().getFrame()
+        doc = self._get_doc()
+        frame = doc.getCurrentController().getFrame()
         dispatcher = self._ctx.ServiceManager.createInstanceWithContext(
             "com.sun.star.frame.DispatchHelper", self._ctx)
         dispatcher.executeDispatch(frame, command, "", 0, ())
 
+    async def _run(self, fn) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            await loop.run_in_executor(None, fn)
+        except Exception:
+            logger.exception("UNO call failed")
+
     async def next_slide(self) -> None:
-        await self._dispatch(_CMD_NEXT)
+        def _do():
+            doc = self._get_doc()
+            if self._is_show_running(doc):
+                doc.getCurrentController().gotoNextSlide()
+            else:
+                self._do_dispatch(".uno:NextPage")
+        await self._run(_do)
 
     async def prev_slide(self) -> None:
-        await self._dispatch(_CMD_PREV)
+        def _do():
+            doc = self._get_doc()
+            if self._is_show_running(doc):
+                doc.getCurrentController().gotoPreviousSlide()
+            else:
+                self._do_dispatch(".uno:PreviousPage")
+        await self._run(_do)
 
     async def jump_first(self) -> None:
-        await self._dispatch(_CMD_FIRST)
+        def _do():
+            doc = self._get_doc()
+            if self._is_show_running(doc):
+                doc.getCurrentController().gotoFirstSlide()
+            else:
+                self._do_dispatch(".uno:FirstPage")
+        await self._run(_do)
 
     async def jump_last(self) -> None:
-        await self._dispatch(_CMD_LAST)
+        def _do():
+            doc = self._get_doc()
+            if self._is_show_running(doc):
+                doc.getCurrentController().gotoLastSlide()
+            else:
+                self._do_dispatch(".uno:LastPage")
+        await self._run(_do)
 
-    async def start_slideshow(self) -> None:
-        await self._dispatch(_CMD_SLIDESHOW)
-
-    async def stop_slideshow(self) -> None:
-        await self._dispatch(_CMD_STOP)
+    async def toggle_slideshow(self) -> None:
+        """Start slideshow if not running; stop it if running."""
+        def _do():
+            doc = self._get_doc()
+            pres = doc.getPresentation()
+            if pres.isRunning():
+                pres.end()
+            else:
+                pres.start()
+        await self._run(_do)

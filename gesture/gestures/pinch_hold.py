@@ -34,18 +34,25 @@ def _make_pinch_hold_detector():
 def make_pinch_hold_gesture(
     name: str,
     emitter: LocalEmitter,
-    key: str = FULLSCREEN_KEY,
+    enter_key: str = FULLSCREEN_KEY,
+    exit_key: str = "escape",
     description: str = "",
 ) -> GestureDefinition:
-    """Build a fullscreen-toggle gesture: pinch held for GESTURE_PINCH_HOLD_S -> press `key`."""
+    """Pinch held -> enter fullscreen; pinch again -> exit. Tracks state in closure."""
+    _in_fullscreen = [False]
 
     async def action_fn() -> None:
-        await emitter.press(key)
+        if _in_fullscreen[0]:
+            await emitter.press(exit_key)
+            _in_fullscreen[0] = False
+        else:
+            await emitter.press(enter_key)
+            _in_fullscreen[0] = True
 
     return GestureDefinition(
         name=name,
         detect_fn=_make_pinch_hold_detector(),
         action_fn=action_fn,
         cooldown_s=GESTURE_COOLDOWN_FULLSCREEN,
-        description=description or f"Pinch held {GESTURE_PINCH_HOLD_S}s -> {key}",
+        description=description or f"Pinch held {GESTURE_PINCH_HOLD_S}s -> toggle fullscreen ({enter_key}/{exit_key})",
     )

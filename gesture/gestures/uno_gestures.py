@@ -15,7 +15,7 @@ def build_uno_registry(emitter: UNOEmitter) -> GestureRegistry:
         await emitter.prev_slide()
 
     async def fullscreen_toggle():
-        await emitter.start_slideshow()
+        await emitter.toggle_slideshow()
 
     from gesture.gestures.pinch_hold import _make_pinch_hold_detector
 
