@@ -11,6 +11,10 @@ GESTURE_COOLDOWN_FULLSCREEN = 2.0   # seconds cooldown after fullscreen toggle
 GESTURE_COOLDOWN_JUMP     = 2.0     # seconds cooldown after first/last jump
 GESTURE_PINCH_THRESHOLD   = 0.75    # pinch_strength to consider "pinching"
 
+# LibreOffice UNO socket (used with --uno flag)
+UNO_HOST = "localhost"
+UNO_PORT = 2002
+
 # API server
 API_HOST = "127.0.0.1"
 API_PORT = 8765
